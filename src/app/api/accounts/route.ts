@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server'
 import { Prisma, type AccountType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { calculateAccountBalance } from '@/lib/finance'
 
 const serialize = (account: Prisma.AccountGetPayload<{ include: { transactions: true } }>) => ({
   ...account,
   openingBalance: account.openingBalance.toNumber(),
   manualAdjustment: account.manualAdjustment.toNumber(),
-  currentBalance: account.openingBalance.toNumber() + account.manualAdjustment.toNumber() + account.transactions.reduce((sum, item) => sum + (item.type === 'INCOME' ? item.amount.toNumber() : -item.amount.toNumber()), 0),
+  currentBalance: calculateAccountBalance(
+    account.openingBalance.toNumber(),
+    account.manualAdjustment.toNumber(),
+    account.transactions.map((transaction) => ({ type: transaction.type, amount: transaction.amount.toNumber() })),
+  ),
 })
 
 const parse = (body: unknown) => {

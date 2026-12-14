@@ -7,6 +7,7 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "oxlint",
+    "test": "node --experimental-strip-types --test src/lib/finance.test.mjs",
     "db:migrate": "prisma migrate deploy",
     "start": "prisma migrate deploy && next start"
   },

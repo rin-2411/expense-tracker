@@ -44,7 +44,7 @@ model Category {
 }
 
 model Contact {
-  id            String        @id @default(cuid())
+  id            String               @id @default(cuid())
   name          String
   kind          String
   contactPerson String?
@@ -54,12 +54,21 @@ model Contact {
   transactions  Transaction[]
   invoices      Invoice[]
   products      Product[]
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  localImport   LocalSupplierImport?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
   @@unique([name, kind])
   @@index([name])
   @@index([kind])
+}
+
+model LocalSupplierImport {
+  sourceId    String   @id
+  supplierId  String   @unique
+  supplier    Contact  @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  payloadHash String?
+  importedAt  DateTime @default(now())
 }
 
 model Transaction {
@@ -86,16 +95,37 @@ model Transaction {
 }
 
 model Product {
-  id           String        @id @default(cuid())
-  name         String
-  supplierId   String
-  supplier     Contact       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  invoiceLines InvoiceLine[]
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  id             String          @id @default(cuid())
+  name           String
+  unit           String          @default("unit")
+  supplierId     String
+  supplier       Contact         @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  invoiceLines   InvoiceLine[]
+  stockMovements StockMovement[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   @@unique([supplierId, name])
   @@index([name])
+}
+
+enum StockMovementType {
+  IN
+  OUT
+}
+
+model StockMovement {
+  id           String            @id @default(cuid())
+  productId    String
+  product      Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  type         StockMovementType
+  quantity     Decimal           @db.Decimal(12, 3)
+  movementDate DateTime
+  reason       String
+  reference    String?
+  createdAt    DateTime          @default(now())
+
+  @@index([productId, movementDate])
 }
 
 enum DocumentType {

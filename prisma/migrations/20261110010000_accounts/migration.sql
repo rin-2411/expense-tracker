@@ -25,7 +25,6 @@ CREATE INDEX "Account_type_idx" ON "Account"("type");
 CREATE INDEX "Account_archived_idx" ON "Account"("archived");
 CREATE INDEX "Account_name_idx" ON "Account"("name");
 CREATE INDEX "Transaction_accountId_idx" ON "Transaction"("accountId");
-CREATE UNIQUE INDEX "Contact_name_kind_key" ON "Contact"("name", "kind");
 
 -- AddForeignKey
 ALTER TABLE "Transaction" ADD CONSTRAINT "Transaction_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "Account"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

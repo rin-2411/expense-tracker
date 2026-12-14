@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { Prisma, type TransactionType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { parseDateOnly, serializeDateOnly } from '@/lib/date-only'
 
 const transactionInclude = { category: true, contact: true } as const
 type TransactionWithRelations = Prisma.TransactionGetPayload<{ include: typeof transactionInclude }>
@@ -12,6 +13,7 @@ type TransactionPayload = {
   amount?: unknown
   date?: unknown
   account?: unknown
+  accountId?: unknown
   reference?: unknown
   category?: unknown
   customerOrSupplier?: unknown
@@ -20,7 +22,7 @@ type TransactionPayload = {
 const serializeTransaction = (transaction: TransactionWithRelations) => ({
   ...transaction,
   amount: transaction.amount.toNumber(),
-  date: transaction.date.toISOString().slice(0, 10),
+  date: serializeDateOnly(transaction.date),
   category: transaction.category.name,
   customerOrSupplier: transaction.contact?.name ?? '',
 })
@@ -33,11 +35,12 @@ const parsePayload = (payload: TransactionPayload) => {
       ? 'EXPENSE'
       : null
   const amount = typeof payload.amount === 'number' ? payload.amount : Number(payload.amount)
-  const date = typeof payload.date === 'string' ? new Date(`${payload.date}T00:00:00`) : new Date('invalid')
+  const date = parseDateOnly(payload.date)
   const account = typeof payload.account === 'string' ? payload.account.trim() : ''
+  const accountId = typeof payload.accountId === 'string' ? payload.accountId : ''
   const category = typeof payload.category === 'string' ? payload.category.trim() : ''
 
-  if (!description || !type || !Number.isFinite(amount) || amount <= 0 || !Number.isFinite(date.getTime()) || !account || !category) {
+  if (!description || !type || !Number.isFinite(amount) || amount <= 0 || !date || !account || !category) {
     return { error: 'Description, type, positive amount, date, account, and category are required.' as const }
   }
 
@@ -48,6 +51,7 @@ const parsePayload = (payload: TransactionPayload) => {
       amount: new Prisma.Decimal(amount.toFixed(2)),
       date,
       account,
+      accountId,
       category,
       reference: typeof payload.reference === 'string' ? payload.reference.trim() || null : null,
       customerOrSupplier: typeof payload.customerOrSupplier === 'string' ? payload.customerOrSupplier.trim() : '',
@@ -59,6 +63,10 @@ const getCategory = (name: string) => prisma.category.upsert({
   where: { name },
   create: { name },
   update: {},
+})
+
+const getAccount = (id: string, name: string) => prisma.account.findFirst({
+  where: id ? { id, archived: false } : { name, archived: false },
 })
 
 const getContact = async (name: string, type: string) => {
@@ -95,6 +103,8 @@ export async function POST(request: Request) {
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
 
   try {
+    const account = await getAccount(parsed.value.accountId, parsed.value.account)
+    if (!account) return NextResponse.json({ error: 'Select an active cash or bank account before saving a transaction.' }, { status: 400 })
     const category = await getCategory(parsed.value.category)
     const contact = await getContact(parsed.value.customerOrSupplier, parsed.value.type)
     const transaction = await prisma.transaction.create({
@@ -104,6 +114,7 @@ export async function POST(request: Request) {
         amount: parsed.value.amount,
         date: parsed.value.date,
         account: parsed.value.account,
+        accountId: account.id,
         reference: parsed.value.reference,
         categoryId: category.id,
         contactId: contact?.id,
@@ -137,6 +148,8 @@ export async function PATCH(request: Request) {
   try {
     const existing = await prisma.transaction.findUnique({ where: { id: payload.id }, include: transactionInclude })
     if (!existing) return NextResponse.json({ error: 'Transaction not found.' }, { status: 404 })
+    const account = await getAccount(parsed.value.accountId, parsed.value.account)
+    if (!account) return NextResponse.json({ error: 'Select an active cash or bank account before saving a transaction.' }, { status: 400 })
     const category = await getCategory(parsed.value.category)
     const contact = await getContact(parsed.value.customerOrSupplier, parsed.value.type)
     const transaction = await prisma.transaction.update({
@@ -147,6 +160,7 @@ export async function PATCH(request: Request) {
         amount: parsed.value.amount,
         date: parsed.value.date,
         account: parsed.value.account,
+        accountId: account.id,
         reference: parsed.value.reference,
         categoryId: category.id,
         contactId: contact?.id,

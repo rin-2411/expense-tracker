@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { Prisma, type DocumentStatus, type DocumentType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { parseDateOnly, serializeDateOnly, todayInMalaysia } from '@/lib/date-only'
+import { calculateInvoiceAmounts, calculateInvoiceStatus } from '@/lib/finance'
 
 const invoiceInclude = {
   contact: true,
@@ -9,29 +11,29 @@ const invoiceInclude = {
 } as const
 
 const serializeInvoice = (invoice: Prisma.InvoiceGetPayload<{ include: typeof invoiceInclude }>) => {
-  const paid = invoice.payments.reduce((sum, payment) => sum + payment.amount.toNumber(), 0)
   const total = invoice.totalAmount.toNumber()
-  const remaining = Math.max(total - paid, 0)
-  const overdue = invoice.dueDate && invoice.dueDate < new Date() && remaining > 0
-  const status: DocumentStatus = invoice.status === 'DRAFT'
-    ? 'DRAFT'
-    : remaining === 0
-      ? 'PAID'
-      : paid > 0
-        ? 'PARTIALLY_PAID'
-        : overdue
-          ? 'OVERDUE'
-          : 'UNPAID'
+  const dueDate = serializeDateOnly(invoice.dueDate)
+  const { paidAmount, remainingAmount } = calculateInvoiceAmounts(
+    total,
+    invoice.payments.map((payment) => payment.amount.toNumber()),
+  )
+  const status: DocumentStatus = calculateInvoiceStatus({
+    storedStatus: invoice.status,
+    totalAmount: total,
+    paidAmount,
+    dueDate,
+    today: todayInMalaysia(),
+  })
 
   return {
     ...invoice,
     subtotal: invoice.subtotal.toNumber(),
     totalAmount: total,
-    paidAmount: paid,
-    remainingAmount: remaining,
+    paidAmount,
+    remainingAmount,
     status,
-    issueDate: invoice.issueDate.toISOString().slice(0, 10),
-    dueDate: invoice.dueDate?.toISOString().slice(0, 10) ?? null,
+    issueDate: serializeDateOnly(invoice.issueDate),
+    dueDate,
     lines: invoice.lines.map((line) => ({
       ...line,
       quantity: line.quantity.toNumber(),
@@ -76,8 +78,8 @@ export async function POST(request: Request) {
   const documentNumber = typeof data.documentNumber === 'string' ? data.documentNumber.trim() : ''
   const type = data.type === 'CUSTOMER_INVOICE' || data.type === 'SUPPLIER_BILL' ? data.type : null
   const contactId = typeof data.contactId === 'string' ? data.contactId : ''
-  const issueDate = typeof data.issueDate === 'string' ? new Date(`${data.issueDate}T00:00:00`) : new Date('invalid')
-  const dueDate = typeof data.dueDate === 'string' && data.dueDate ? new Date(`${data.dueDate}T00:00:00`) : null
+  const issueDate = parseDateOnly(data.issueDate)
+  const dueDate = typeof data.dueDate === 'string' && data.dueDate ? parseDateOnly(data.dueDate) : null
   const lines = Array.isArray(data.lines) ? data.lines : []
   const parsedLines = lines.map((line) => {
     const item = line as Record<string, unknown>
@@ -93,7 +95,7 @@ export async function POST(request: Request) {
   })
   const subtotal = parsedLines.reduce((sum, line) => sum + line.lineTotal, 0)
   const totalAmount = Number(data.totalAmount ?? subtotal)
-  if (!documentNumber || !type || !contactId || !Number.isFinite(issueDate.getTime()) || (dueDate && (!Number.isFinite(dueDate.getTime()) || dueDate < issueDate)) || !parsedLines.length || parsedLines.some((line) => !line.description || line.quantity <= 0 || line.unitPrice < 0) || !Number.isFinite(totalAmount) || totalAmount <= 0) {
+  if (!documentNumber || !type || !contactId || !issueDate || (typeof data.dueDate === 'string' && data.dueDate && !dueDate) || (dueDate && dueDate < issueDate) || !parsedLines.length || parsedLines.some((line) => !line.description || line.quantity <= 0 || line.unitPrice < 0) || !Number.isFinite(totalAmount) || totalAmount <= 0) {
     return NextResponse.json({ error: 'Document number, type, contact, date, valid line items, and positive total are required.' }, { status: 400 })
   }
 
